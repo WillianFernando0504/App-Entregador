@@ -1,0 +1,839 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Controle do Entregador de Guarda-Chuva</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- FontAwesome Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+
+  <!-- Firebase SDK (Versão Compatível para HTML direto) -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            umbrella: {
+              50: '#f0f9ff',
+              100: '#e0f2fe',
+              500: '#0284c7',
+              600: '#0369a1',
+              700: '#075985',
+            }
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    /* Custom Scrollbar for Terminal */
+    .terminal-scroll::-webkit-scrollbar {
+      width: 6px;
+    }
+    .terminal-scroll::-webkit-scrollbar-track {
+      background: #0f172a;
+    }
+    .terminal-scroll::-webkit-scrollbar-thumb {
+      background: #334155;
+      border-radius: 3px;
+    }
+    .terminal-scroll::-webkit-scrollbar-thumb:hover {
+      background: #475569;
+    }
+    /* Pulse Animations */
+    @keyframes pulse-slow {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.85; transform: scale(0.98); }
+    }
+    .animate-pulse-slow {
+      animation: pulse-slow 3s infinite ease-in-out;
+    }
+  </style>
+</head>
+<body class="bg-slate-900 text-slate-100 font-sans min-h-screen flex flex-col antialiased selection:bg-sky-500 selection:text-white">
+
+  <!-- Toast Notification Container -->
+  <div id="toast-container" class="fixed top-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- Header -->
+  <header class="border-b border-slate-800 bg-slate-900/80 backdrop-blur sticky top-0 z-40">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="bg-gradient-to-tr from-sky-500 to-indigo-600 p-2.5 rounded-xl shadow-lg shadow-sky-500/20 text-white">
+          <i class="fa-solid fa-umbrella text-xl"></i>
+        </div>
+        <div>
+          <h1 class="text-lg font-bold text-white tracking-tight leading-none">Smart Umbrella Hub</h1>
+          <p class="text-xs text-slate-400 font-medium mt-1">Sistema de Entrega de Guarda-Chuva • Arduino Uno</p>
+        </div>
+      </div>
+
+      <!-- Status Badges -->
+      <div class="flex items-center gap-2">
+        <!-- Firebase Status Badge -->
+        <div id="firebase-status-badge" class="flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium border bg-amber-500/10 border-amber-500/20 text-amber-400">
+          <span class="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
+          Conectando Firebase...
+        </div>
+
+        <!-- Web Serial Support Badge -->
+        <div id="serial-support-badge" class="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium border bg-emerald-500/10 border-emerald-500/20 text-emerald-400">
+          <span class="w-2 h-2 rounded-full bg-emerald-500 animate-ping"></span>
+          Web Serial API Suportada
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+    <!-- LEFT COLUMN: Control Interface (7 Cols) -->
+    <section class="lg:col-span-7 flex flex-col gap-6">
+
+      <!-- Card 1: Connection Panel -->
+      <div class="bg-slate-800/80 border border-slate-700/60 rounded-2xl p-5 shadow-xl backdrop-blur-sm">
+        <div class="flex flex-wrap items-center justify-between gap-4">
+          <div class="flex items-center gap-3">
+            <div id="connection-icon-bg" class="w-10 h-10 rounded-xl bg-slate-700/60 flex items-center justify-center text-slate-400 transition-colors">
+              <i id="connection-icon" class="fa-solid fa-plug text-lg"></i>
+            </div>
+            <div>
+              <div class="text-xs font-semibold uppercase tracking-wider text-slate-400">Status da Conexão</div>
+              <div id="connection-text" class="text-sm font-bold text-slate-200">Desconectado</div>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <!-- Mode Toggle: Real vs Simulation -->
+            <button id="sim-toggle-btn" onclick="toggleSimulationMode()" title="Alternar Modo Simulação" class="px-3 py-2 text-xs font-medium bg-slate-700 hover:bg-slate-600 text-slate-300 rounded-xl transition flex items-center gap-1.5 border border-slate-600">
+              <i class="fa-solid fa-vial text-sky-400"></i>
+              <span id="sim-toggle-text">Ativar Simulação</span>
+            </button>
+
+            <!-- Main Connect Button -->
+            <button id="connect-btn" onclick="toggleSerialConnection()" class="px-5 py-2.5 bg-sky-500 hover:bg-sky-400 text-white font-semibold text-sm rounded-xl shadow-lg shadow-sky-500/25 transition-all duration-200 flex items-center gap-2">
+              <i class="fa-solid fa-bolt"></i>
+              <span>Conectar Arduino</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Card 2: Door Status & Big Visualizer -->
+      <div class="bg-slate-800/80 border border-slate-700/60 rounded-2xl p-6 shadow-xl flex flex-col items-center justify-center relative overflow-hidden text-center min-h-[260px]">
+        <!-- Subtle Glow Background -->
+        <div id="status-glow" class="absolute inset-0 bg-red-500/5 transition-all duration-500 pointer-events-none"></div>
+
+        <span class="text-xs font-bold uppercase tracking-widest text-slate-400 mb-2 z-10">Estado Atual da Portinha</span>
+
+        <!-- Door Graphic / Icon -->
+        <div class="my-3 z-10">
+          <div id="door-icon-container" class="w-24 h-24 rounded-full bg-red-500/10 border-2 border-red-500/30 flex items-center justify-center text-red-500 transition-all duration-500 shadow-inner">
+            <i id="door-icon" class="fa-solid fa-door-closed text-4xl transition-transform duration-500"></i>
+          </div>
+        </div>
+
+        <!-- Big Status Indicator -->
+        <div id="status-badge" class="z-10 px-6 py-2 rounded-full text-2xl font-black uppercase tracking-wider bg-red-500/20 text-red-400 border border-red-500/30 transition-all duration-500 shadow-lg">
+          FECHADO
+        </div>
+
+        <p id="status-subtext" class="text-xs text-slate-400 mt-3 z-10 font-medium">
+          A portinha está travada. Clique no botão abaixo para liberar o guarda-chuva.
+        </p>
+      </div>
+
+      <!-- Card 3: Big Action Control Button -->
+      <div class="bg-slate-800/80 border border-slate-700/60 rounded-2xl p-6 shadow-xl">
+        <button id="toggle-door-btn" onclick="toggleDoorState()" class="w-full py-5 px-6 rounded-2xl font-extrabold text-xl sm:text-2xl tracking-wide text-white bg-emerald-600 hover:bg-emerald-500 active:scale-[0.99] shadow-xl shadow-emerald-900/30 transition-all duration-200 flex items-center justify-center gap-4 group cursor-pointer border border-emerald-400/30">
+          <i id="btn-action-icon" class="fa-solid fa-lock-open text-2xl group-hover:scale-110 transition-transform"></i>
+          <span id="btn-action-text">ABRIR PORTA</span>
+        </button>
+        <div class="flex justify-between items-center mt-3 text-xs text-slate-400 px-1">
+          <span>Comando via Porta Serial: <code id="cmd-preview" class="bg-slate-900 px-1.5 py-0.5 rounded text-sky-400 font-mono">Envia '1'</code></span>
+          <span id="sim-indicator" class="hidden text-amber-400 font-medium flex items-center gap-1">
+            <i class="fa-solid fa-triangle-exclamation"></i> Modo Simulação Ativo
+          </span>
+        </div>
+      </div>
+
+      <!-- Card 4: Communication Log Terminal -->
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-xl flex flex-col gap-2">
+        <div class="flex items-center justify-between pb-2 border-b border-slate-800">
+          <div class="flex items-center gap-2">
+            <i class="fa-solid fa-terminal text-sky-400 text-sm"></i>
+            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-300">Terminal de Comunicação Serial & Nuvem</h3>
+          </div>
+          <div class="flex items-center gap-2">
+            <button onclick="clearLogs()" class="text-xs text-slate-400 hover:text-slate-200 bg-slate-800 hover:bg-slate-700 px-2.5 py-1 rounded-lg transition border border-slate-700">
+              <i class="fa-solid fa-trash-can mr-1"></i> Limpar
+            </button>
+          </div>
+        </div>
+
+        <!-- Terminal Window -->
+        <div id="terminal-body" class="h-44 overflow-y-auto font-mono text-xs p-2.5 bg-slate-950 rounded-xl border border-slate-800/80 terminal-scroll flex flex-col gap-1">
+          <div class="text-slate-500 italic">[SISTEMA] Aguardando conexão Serial com o Arduino...</div>
+        </div>
+      </div>
+
+    </section>
+
+    <!-- RIGHT COLUMN: Instructions & Code Guide (5 Cols) -->
+    <section class="lg:col-span-5 flex flex-col gap-6">
+
+      <!-- Navigation Tabs -->
+      <div class="bg-slate-800/80 border border-slate-700/60 rounded-2xl p-5 shadow-xl flex flex-col h-full">
+        
+        <!-- Tab Headers -->
+        <div class="flex border-b border-slate-700 mb-4 pb-2 gap-2">
+          <button id="tab-code-btn" onclick="switchTab('code')" class="flex-1 py-2 text-xs font-bold rounded-xl transition bg-sky-500/10 text-sky-400 border border-sky-500/30 flex items-center justify-center gap-1.5">
+            <i class="fa-solid fa-code"></i> Código C++
+          </button>
+          <button id="tab-guide-btn" onclick="switchTab('guide')" class="flex-1 py-2 text-xs font-bold rounded-xl transition text-slate-400 hover:text-slate-200 flex items-center justify-center gap-1.5">
+            <i class="fa-solid fa-list-check"></i> Passo a Passo
+          </button>
+          <button id="tab-pins-btn" onclick="switchTab('pins')" class="flex-1 py-2 text-xs font-bold rounded-xl transition text-slate-400 hover:text-slate-200 flex items-center justify-center gap-1.5">
+            <i class="fa-solid fa-microchip"></i> Circuito
+          </button>
+        </div>
+
+        <!-- TAB CONTENT 1: CODE C++ -->
+        <div id="tab-code" class="flex-1 flex flex-col gap-3">
+          <div class="flex items-center justify-between">
+            <span class="text-xs text-slate-400">Copie e cole este código no <b>Arduino IDE</b>:</span>
+            <button onclick="copyArduinoCode()" class="px-3 py-1 bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/40 rounded-lg text-xs font-semibold transition flex items-center gap-1.5">
+              <i class="fa-regular fa-copy"></i> Copiar Código
+            </button>
+          </div>
+
+          <!-- Hidden Textarea for Copy standard command -->
+          <textarea id="hidden-code-textarea" class="sr-only"></textarea>
+
+          <pre class="flex-1 bg-slate-950 p-3.5 rounded-xl border border-slate-800 font-mono text-[11px] text-slate-300 overflow-x-auto leading-relaxed max-h-[480px] terminal-scroll"><code id="code-block">// ========================================================
+// PROJETO: Entregador de Guarda-Chuva Inteligente
+// PLACA: Arduino Uno
+// COMPONENTES: Servomotor SG90 / MG90 (Portinha)
+// ========================================================
+
+#include &lt;Servo.h&gt;
+
+Servo servoPortinha;
+
+const int PINO_SERVO = 9;       // Servo conectado no pino 9
+const int ANGULO_FECHADO = 0;   // Ângulo com a portinha fechada
+const int ANGULO_ABERTO = 90;   // Ângulo com a portinha aberta
+
+void setup() {
+  // Inicializa comunicação Serial a 9600 baud
+  Serial.begin(9600);
+  
+  // Conecta o servo motor ao pino digital 9
+  servoPortinha.attach(PINO_SERVO);
+  
+  // Inicia com a portinha Fechada
+  servoPortinha.write(ANGULO_FECHADO);
+  
+  // Mensagem inicial de confirmação
+  Serial.println("SISTEMA_PRONTO");
+}
+
+void loop() {
+  // Verifica se chegou comando via USB / Serial
+  if (Serial.available() > 0) {
+    char comando = Serial.read();
+
+    // Se receber '1', abre a portinha
+    if (comando == '1') {
+      servoPortinha.write(ANGULO_ABERTO);
+      Serial.println("STATUS:ABERTO");
+    } 
+    // Se receber '0', fecha a portinha
+    else if (comando == '0') {
+      servoPortinha.write(ANGULO_FECHADO);
+      Serial.println("STATUS:FECHADO");
+    }
+  }
+}</code></pre>
+        </div>
+
+        <!-- TAB CONTENT 2: PASSO A PASSO -->
+        <div id="tab-guide" class="hidden flex-1 flex flex-col gap-3 text-xs leading-relaxed text-slate-300 overflow-y-auto max-h-[480px] pr-1 terminal-scroll">
+          <div class="p-3 bg-sky-500/10 border border-sky-500/20 rounded-xl text-sky-300 font-medium">
+            <i class="fa-solid fa-graduation-cap mr-1"></i> Guia rápido para entregar a apresentação hoje:
+          </div>
+
+          <ol class="space-y-3 font-normal list-decimal list-inside">
+            <li class="bg-slate-900 p-3 rounded-xl border border-slate-800">
+              <strong class="text-white">Gravar o Código no Arduino:</strong>
+              <p class="mt-1 text-slate-400">Abra o Arduino IDE no computador, cole o código da aba "Código C++", selecione a placa <i>Arduino Uno</i> e clique em <b>Carregar (Upload)</b>.</p>
+            </li>
+
+            <li class="bg-slate-900 p-3 rounded-xl border border-slate-800">
+              <strong class="text-white">Fechar o Monitor Serial do Arduino IDE:</strong>
+              <p class="mt-1 text-slate-400"><b>MUITO IMPORTANTE:</b> Feche o monitor serial do Arduino IDE! Apenas um programa pode usar a porta USB por vez.</p>
+            </li>
+
+            <li class="bg-slate-900 p-3 rounded-xl border border-slate-800">
+              <strong class="text-white">Usar Google Chrome ou MS Edge:</strong>
+              <p class="mt-1 text-slate-400">Abra esta página web em um desses dois navegadores (eles possuem suporte à conexão USB direta).</p>
+            </li>
+
+            <li class="bg-slate-900 p-3 rounded-xl border border-slate-800">
+              <strong class="text-white">Conectar nesta Tela:</strong>
+              <p class="mt-1 text-slate-400">Clique no botão azul <b>"Conectar Arduino"</b> no topo da tela, escolha a porta USB onde o Arduino está plugado (ex: COM3, COM4 ou /dev/ttyUSB) e clique em Conectar.</p>
+            </li>
+
+            <li class="bg-slate-900 p-3 rounded-xl border border-slate-800">
+              <strong class="text-white">Testar a Portinha:</strong>
+              <p class="mt-1 text-slate-400">Clique no botão grande verde/vermelho. A tela vai alternar o status e o motor do Arduino vai abrir ou fechar a portinha no mesmo segundo!</p>
+            </li>
+          </ol>
+        </div>
+
+        <!-- TAB CONTENT 3: CIRCUITO E PINOS -->
+        <div id="tab-pins" class="hidden flex-1 flex flex-col gap-3 text-xs leading-relaxed text-slate-300">
+          <div class="bg-slate-900 p-3.5 rounded-xl border border-slate-800">
+            <h4 class="font-bold text-sky-400 mb-2 text-sm flex items-center gap-1.5">
+              <i class="fa-solid fa-plug-circle-bolt"></i> Ligação do Servomotor (SG90)
+            </h4>
+            <p class="text-slate-400 mb-3">Conecte os 3 fios do seu servo motor no Arduino Uno da seguinte forma:</p>
+            
+            <div class="space-y-2 font-mono">
+              <div class="flex items-center justify-between p-2 bg-slate-950 rounded border border-slate-800">
+                <span class="flex items-center gap-2"><span class="w-3 h-3 rounded-full bg-amber-700 inline-block"></span> Fio Marrom/Preto</span>
+                <span class="text-amber-400 font-bold">GND (Arduino)</span>
+              </div>
+              <div class="flex items-center justify-between p-2 bg-slate-950 rounded border border-slate-800">
+                <span class="flex items-center gap-2"><span class="w-3 h-3 rounded-full bg-red-500 inline-block"></span> Fio Vermelho</span>
+                <span class="text-red-400 font-bold">5V (Arduino)</span>
+              </div>
+              <div class="flex items-center justify-between p-2 bg-slate-950 rounded border border-slate-800">
+                <span class="flex items-center gap-2"><span class="w-3 h-3 rounded-full bg-amber-400 inline-block"></span> Fio Laranja/Amarelo</span>
+                <span class="text-sky-400 font-bold">Pino Digital 9</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="bg-slate-900 p-3.5 rounded-xl border border-slate-800">
+            <h4 class="font-bold text-emerald-400 mb-1 text-xs">Dica do Professor:</h4>
+            <p class="text-slate-400">
+              Se você estiver usando um relé ou motor DC com ponte H em vez de Servo Motor, basta alterar o pino 9 do código para ligar/desligar o pino digital com <code class="text-sky-400">digitalWrite(PINO, HIGH)</code> ou <code class="text-sky-400">LOW</code>!
+            </p>
+          </div>
+        </div>
+
+      </div>
+
+    </section>
+
+  </main>
+
+  <!-- Footer -->
+  <footer class="border-t border-slate-800 py-4 text-center text-xs text-slate-500 mt-auto">
+    <p>Projeto Entregador de Guarda-Chuva • Interface Web Arduino via Web Serial API & Firebase</p>
+  </footer>
+
+  <!-- APPLICATION LOGIC JS -->
+  <script>
+    // ========================================================
+    // CONFIGURAÇÃO DO FIREBASE (Novo Projeto)
+    // ========================================================
+    const firebaseConfig = {
+      apiKey: "AIzaSyDybf54H_AmKetYhyUtLviogn5QaNtGQ7g",
+      authDomain: "app-entregador-8d94c.firebaseapp.com",
+      databaseURL: "https://app-entregador-8d94c-default-rtdb.firebaseio.com",
+      projectId: "app-entregador-8d94c",
+      storageBucket: "app-entregador-8d94c.firebasestorage.app",
+      messagingSenderId: "996948554833",
+      appId: "1:996948554833:web:23828ecde53a58f6843470"
+    };
+
+    // Inicializa o Firebase
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.database();
+
+    // State Variables
+    let isConnected = false;
+    let isOpen = false; // false = FECHADO, true = ABERTO
+    let serialPort = null;
+    let writer = null;
+    let reader = null;
+    let readableStreamClosed = null;
+    let simulationMode = false;
+    let lastCloudCommand = null;
+    let isFirstCloudLoad = true;
+
+    // Check browser compatibility and Firebase connection on startup
+    window.addEventListener('DOMContentLoaded', () => {
+      const badge = document.getElementById('serial-support-badge');
+      if (!("serial" in navigator)) {
+        badge.className = "hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium border bg-amber-500/10 border-amber-500/20 text-amber-400";
+        badge.innerHTML = `<i class="fa-solid fa-triangle-exclamation"></i> Navegador sem Web Serial (Ativando Simulação)`;
+        enableSimulationMode(true);
+        addLog('[SISTEMA] Web Serial não disponível neste navegador. Modo Simulação ativo automaticamente.', 'warning');
+      } else {
+        addLog('[SISTEMA] Navegador compatível com Web Serial. Pronto para conectar.', 'info');
+      }
+
+      iniciarConexaoFirebase();
+    });
+
+    // ========================================================
+    // FUNÇÕES DE CONEXÃO E FEEDBACK COM O FIREBASE
+    // ========================================================
+    function iniciarConexaoFirebase() {
+      const fbBadge = document.getElementById('firebase-status-badge');
+
+      // Monitora o status de conexão com a nuvem
+      db.ref('.info/connected').on('value', (snap) => {
+        if (snap.val() === true) {
+          fbBadge.className = "flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium border bg-emerald-500/10 border-emerald-500/20 text-emerald-400";
+          fbBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500"></span> Firebase Online`;
+          addLog('[FIREBASE] Conectado ao banco de dados na nuvem!', 'success');
+        } else {
+          fbBadge.className = "flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium border bg-red-500/10 border-red-500/20 text-red-400";
+          fbBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-red-500"></span> Firebase Offline`;
+        }
+      });
+
+      // Escuta comandos vindos do banco de dados (ex: quando um app mudar comando_porta)
+      db.ref('comando_porta').on('value', (snapshot) => {
+        const valorNuvem = snapshot.val();
+
+        // Se o banco ainda estiver vazio, cria a estrutura inicial
+        if (valorNuvem === null) {
+          lastCloudCommand = 0;
+          db.ref().update({
+            comando_porta: 0,
+            status_porta: "FECHADO",
+            ultima_atualizacao: new Date().toLocaleString('pt-BR')
+          });
+          isFirstCloudLoad = false;
+          return;
+        }
+
+        // Na primeira leitura ao abrir a página, apenas sincroniza a memória
+        if (isFirstCloudLoad) {
+          lastCloudCommand = Number(valorNuvem);
+          isFirstCloudLoad = false;
+          addLog(`[FIREBASE] Estado inicial na nuvem: comando_porta = ${lastCloudCommand}`, 'info');
+          return;
+        }
+
+        // Se o valor mudou na nuvem por ação externa, repassa o comando ao Arduino
+        const comandoNum = Number(valorNuvem);
+        if (comandoNum !== lastCloudCommand) {
+          lastCloudCommand = comandoNum;
+          const cmdChar = comandoNum === 1 ? '1' : '0';
+          addLog(`[FIREBASE -> PC] Novo comando recebido da nuvem: '${cmdChar}'`, 'in');
+          sendSerialCommand(cmdChar, false);
+        }
+      });
+    }
+
+    // Envia o status atual (feedback) para o banco de dados
+    function enviarFeedbackFirebase(aberta, atualizarComando = false) {
+      const textoStatus = aberta ? "ABERTO" : "FECHADO";
+      const dadosParaEnviar = {
+        status_porta: textoStatus,
+        ultima_atualizacao: new Date().toLocaleString('pt-BR')
+      };
+
+      if (atualizarComando) {
+        const valorCmd = aberta ? 1 : 0;
+        lastCloudCommand = valorCmd;
+        dadosParaEnviar.comando_porta = valorCmd;
+      }
+
+      db.ref().update(dadosParaEnviar)
+        .then(() => {
+          addLog(`[PC -> FIREBASE] Feedback salvo no banco: status_porta = "${textoStatus}"`, 'out');
+        })
+        .catch((err) => {
+          addLog(`[ERRO FIREBASE] Falha ao enviar feedback: ${err.message}`, 'error');
+        });
+    }
+
+    // ========================================================
+    // LÓGICA DE COMUNICAÇÃO SERIAL E INTERFACE
+    // ========================================================
+
+    // Toggle Serial Connection
+    async function toggleSerialConnection() {
+      if (simulationMode) {
+        showToast('Modo de Simulação está ativo. Desative-o para conectar um Arduino real.', 'warning');
+        return;
+      }
+
+      if (isConnected) {
+        await disconnectSerial();
+      } else {
+        await connectSerial();
+      }
+    }
+
+    // Connect Web Serial
+    async function connectSerial() {
+      if (!("serial" in navigator)) {
+        showToast('Seu navegador não suporta Web Serial API. Use Google Chrome ou MS Edge.', 'error');
+        return;
+      }
+
+      try {
+        addLog('[CONEXÃO] Solicitando porta Serial ao usuário...', 'info');
+        serialPort = await navigator.serial.requestPort();
+        
+        await serialPort.open({ baudRate: 9600 });
+        isConnected = true;
+
+        updateConnectionUI(true);
+        addLog('[CONEXÃO] Conectado com sucesso na porta Serial (9600 baud)!', 'success');
+        showToast('Arduino conectado com sucesso!', 'success');
+
+        // Start reading data from Arduino
+        readSerialData();
+
+      } catch (err) {
+        console.error("Erro na conexão Serial:", err);
+        addLog('[ERRO] Falha ao conectar: ' + err.message, 'error');
+        if (err.name !== 'NotFoundError') {
+          showToast('Erro ao conectar ao Arduino: ' + err.message, 'error');
+        }
+      }
+    }
+
+    // Disconnect Web Serial
+    async function disconnectSerial() {
+      try {
+        if (reader) {
+          await reader.cancel();
+          await readableStreamClosed.catch(() => {});
+        }
+        if (writer) {
+          writer.releaseLock();
+        }
+        if (serialPort) {
+          await serialPort.close();
+        }
+      } catch (err) {
+        console.error("Erro ao desconectar:", err);
+      } finally {
+        isConnected = false;
+        serialPort = null;
+        writer = null;
+        reader = null;
+        updateConnectionUI(false);
+        addLog('[CONEXÃO] Porta Serial desconectada.', 'warning');
+        showToast('Arduino desconectado.', 'info');
+      }
+    }
+
+    // Read Incoming Serial Data from Arduino
+    async function readSerialData() {
+      const textDecoder = new TextDecoderStream();
+      readableStreamClosed = serialPort.readable.pipeTo(textDecoder.writable);
+      reader = textDecoder.readable.getReader();
+
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) {
+            break;
+          }
+          if (value) {
+            const trimmed = value.trim();
+            if (trimmed.length > 0) {
+              addLog(`[ARDUINO -> PC] ${trimmed}`, 'in');
+              
+              // Synchronize state and send feedback to Firebase if Arduino replies status
+              if (trimmed.includes("STATUS:ABERTO")) {
+                setDoorUIState(true, true);
+              } else if (trimmed.includes("STATUS:FECHADO")) {
+                setDoorUIState(false, true);
+              }
+            }
+          }
+        }
+      } catch (error) {
+        addLog('[ERRO LEITURA] ' + error.message, 'error');
+      } finally {
+        reader.releaseLock();
+      }
+    }
+
+    // Send Command to Arduino ('1' for OPEN, '0' for CLOSE)
+    async function sendSerialCommand(cmd, iniciadoPeloBotaoLocal = true) {
+      if (simulationMode) {
+        addLog(`[PC -> ARDUINO (SIM)] Comando enviado: '${cmd}'`, 'out');
+        setTimeout(() => {
+          const newState = (cmd === '1');
+          setDoorUIState(newState, true, iniciadoPeloBotaoLocal);
+          addLog(`[ARDUINO -> PC (SIM)] STATUS:${newState ? 'ABERTO' : 'FECHADO'}`, 'in');
+        }, 300);
+        return;
+      }
+
+      if (!isConnected || !serialPort || !serialPort.writable) {
+        showToast('Arduino não está conectado! Conecte ou ative o modo Simulação.', 'error');
+        return;
+      }
+
+      try {
+        const encoder = new TextEncoder();
+        const writer = serialPort.writable.getWriter();
+        await writer.write(encoder.encode(cmd));
+        writer.releaseLock();
+
+        addLog(`[PC -> ARDUINO] Enviar comando '${cmd}'`, 'out');
+
+        // Optimistically update UI and send feedback to Firebase
+        setDoorUIState(cmd === '1', true, iniciadoPeloBotaoLocal);
+
+      } catch (err) {
+        addLog('[ERRO ENVIO] Falha ao enviar comando: ' + err.message, 'error');
+        showToast('Erro ao enviar comando.', 'error');
+      }
+    }
+
+    // Toggle Door Action
+    function toggleDoorState() {
+      const targetCmd = isOpen ? '0' : '1';
+      sendSerialCommand(targetCmd, true);
+    }
+
+    // Set Door UI Appearance & Send Feedback to Cloud
+    function setDoorUIState(open, notificarFirebase = false, atualizarComandoNuvem = false) {
+      isOpen = open;
+
+      if (notificarFirebase) {
+        enviarFeedbackFirebase(open, atualizarComandoNuvem);
+      }
+
+      const badge = document.getElementById('status-badge');
+      const iconContainer = document.getElementById('door-icon-container');
+      const icon = document.getElementById('door-icon');
+      const glow = document.getElementById('status-glow');
+      const subtext = document.getElementById('status-subtext');
+      const actionBtn = document.getElementById('toggle-door-btn');
+      const actionBtnIcon = document.getElementById('btn-action-icon');
+      const actionBtnText = document.getElementById('btn-action-text');
+      const cmdPreview = document.getElementById('cmd-preview');
+
+      if (isOpen) {
+        // ABERTO STATE (Green Theme)
+        badge.textContent = 'ABERTO';
+        badge.className = 'z-10 px-6 py-2 rounded-full text-2xl font-black uppercase tracking-wider bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 transition-all duration-500 shadow-lg shadow-emerald-500/10 animate-pulse-slow';
+        
+        iconContainer.className = 'w-24 h-24 rounded-full bg-emerald-500/10 border-2 border-emerald-500/40 flex items-center justify-center text-emerald-400 transition-all duration-500 shadow-lg shadow-emerald-500/20';
+        icon.className = 'fa-solid fa-door-open text-4xl transition-transform duration-500 scale-110';
+        
+        glow.className = 'absolute inset-0 bg-emerald-500/10 transition-all duration-500 pointer-events-none';
+        subtext.textContent = 'A portinha está aberta! O guarda-chuva pode ser retirado.';
+
+        // Button becomes "FECHAR PORTINHA" (Red theme for closing action)
+        actionBtn.className = 'w-full py-5 px-6 rounded-2xl font-extrabold text-xl sm:text-2xl tracking-wide text-white bg-red-600 hover:bg-red-500 active:scale-[0.99] shadow-xl shadow-red-900/30 transition-all duration-200 flex items-center justify-center gap-4 group cursor-pointer border border-red-400/30';
+        actionBtnIcon.className = 'fa-solid fa-lock text-2xl group-hover:scale-110 transition-transform';
+        actionBtnText.textContent = 'FECHAR PORTINHA';
+        cmdPreview.textContent = "Envia '0'";
+
+      } else {
+        // FECHADO STATE (Red Theme)
+        badge.textContent = 'FECHADO';
+        badge.className = 'z-10 px-6 py-2 rounded-full text-2xl font-black uppercase tracking-wider bg-red-500/20 text-red-400 border border-red-500/30 transition-all duration-500 shadow-lg';
+        
+        iconContainer.className = 'w-24 h-24 rounded-full bg-red-500/10 border-2 border-red-500/30 flex items-center justify-center text-red-500 transition-all duration-500 shadow-inner';
+        icon.className = 'fa-solid fa-door-closed text-4xl transition-transform duration-500';
+        
+        glow.className = 'absolute inset-0 bg-red-500/5 transition-all duration-500 pointer-events-none';
+        subtext.textContent = 'A portinha está travada. Clique no botão abaixo para liberar o guarda-chuva.';
+
+        // Button becomes "ABRIR PORTINHA" (Green theme for opening action)
+        actionBtn.className = 'w-full py-5 px-6 rounded-2xl font-extrabold text-xl sm:text-2xl tracking-wide text-white bg-emerald-600 hover:bg-emerald-500 active:scale-[0.99] shadow-xl shadow-emerald-900/30 transition-all duration-200 flex items-center justify-center gap-4 group cursor-pointer border border-emerald-400/30';
+        actionBtnIcon.className = 'fa-solid fa-lock-open text-2xl group-hover:scale-110 transition-transform';
+        actionBtnText.textContent = 'ABRIR PORTA';
+        cmdPreview.textContent = "Envia '1'";
+      }
+    }
+
+    // Toggle Simulation Mode
+    function toggleSimulationMode() {
+      enableSimulationMode(!simulationMode);
+    }
+
+    function enableSimulationMode(enable) {
+      simulationMode = enable;
+      const simBtn = document.getElementById('sim-toggle-btn');
+      const simBtnText = document.getElementById('sim-toggle-text');
+      const simIndicator = document.getElementById('sim-indicator');
+      const connectBtn = document.getElementById('connect-btn');
+
+      if (simulationMode) {
+        if (isConnected) disconnectSerial();
+        simBtn.className = 'px-3 py-2 text-xs font-medium bg-amber-500/20 text-amber-300 border border-amber-500/40 rounded-xl transition flex items-center gap-1.5';
+        simBtnText.textContent = 'Simulação Ativa';
+        simIndicator.classList.remove('hidden');
+        connectBtn.classList.add('opacity-50', 'cursor-not-allowed');
+        updateConnectionUI(false, true);
+        addLog('[MODO] Modo de Simulação ATIVADO (Não requer Arduino físico).', 'warning');
+      } else {
+        simBtn.className = 'px-3 py-2 text-xs font-medium bg-slate-700 hover:bg-slate-600 text-slate-300 rounded-xl transition flex items-center gap-1.5 border border-slate-600';
+        simBtnText.textContent = 'Ativar Simulação';
+        simIndicator.classList.add('hidden');
+        connectBtn.classList.remove('opacity-50', 'cursor-not-allowed');
+        updateConnectionUI(false, false);
+        addLog('[MODO] Modo de Simulação DESATIVADO. Pronto para conectar via USB.', 'info');
+      }
+    }
+
+    // Update UI elements for Connection Status
+    function updateConnectionUI(connected, isSim = false) {
+      const connText = document.getElementById('connection-text');
+      const connIconBg = document.getElementById('connection-icon-bg');
+      const connIcon = document.getElementById('connection-icon');
+      const connectBtn = document.getElementById('connect-btn');
+
+      if (isSim) {
+        connText.textContent = 'Simulação Virtual';
+        connText.className = 'text-sm font-bold text-amber-400';
+        connIconBg.className = 'w-10 h-10 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center';
+        connIcon.className = 'fa-solid fa-flask text-lg';
+        return;
+      }
+
+      if (connected) {
+        connText.textContent = 'Conectado no Arduino (USB)';
+        connText.className = 'text-sm font-bold text-emerald-400';
+        connIconBg.className = 'w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center';
+        connIcon.className = 'fa-solid fa-link text-lg';
+        
+        connectBtn.className = 'px-5 py-2.5 bg-red-600 hover:bg-red-500 text-white font-semibold text-sm rounded-xl shadow-lg transition-all duration-200 flex items-center gap-2';
+        connectBtn.innerHTML = `<i class="fa-solid fa-power-off"></i> <span>Desconectar</span>`;
+      } else {
+        connText.textContent = 'Desconectado';
+        connText.className = 'text-sm font-bold text-slate-200';
+        connIconBg.className = 'w-10 h-10 rounded-xl bg-slate-700/60 text-slate-400 flex items-center justify-center';
+        connIcon.className = 'fa-solid fa-plug text-lg';
+
+        connectBtn.className = 'px-5 py-2.5 bg-sky-500 hover:bg-sky-400 text-white font-semibold text-sm rounded-xl shadow-lg shadow-sky-500/25 transition-all duration-200 flex items-center gap-2';
+        connectBtn.innerHTML = `<i class="fa-solid fa-bolt"></i> <span>Conectar Arduino</span>`;
+      }
+    }
+
+    // Add Entry to Terminal Log Box
+    function addLog(message, type = 'info') {
+      const terminal = document.getElementById('terminal-body');
+      const time = new Date().toLocaleTimeString('pt-BR');
+      
+      const logEntry = document.createElement('div');
+      logEntry.className = 'flex items-start gap-2 py-0.5';
+
+      let colorClass = 'text-slate-300';
+      if (type === 'out') colorClass = 'text-sky-400 font-semibold';
+      if (type === 'in') colorClass = 'text-emerald-400 font-semibold';
+      if (type === 'error') colorClass = 'text-red-400 font-semibold';
+      if (type === 'warning') colorClass = 'text-amber-400';
+      if (type === 'success') colorClass = 'text-emerald-400';
+
+      logEntry.innerHTML = `<span class="text-slate-600 shrink-0">[${time}]</span> <span class="${colorClass}">${escapeHtml(message)}</span>`;
+      
+      terminal.appendChild(logEntry);
+      terminal.scrollTop = terminal.scrollHeight;
+    }
+
+    function clearLogs() {
+      const terminal = document.getElementById('terminal-body');
+      terminal.innerHTML = '<div class="text-slate-500 italic">[SISTEMA] Logs limpos.</div>';
+    }
+
+    // Copy Arduino Code Button
+    function copyArduinoCode() {
+      const codeText = document.getElementById('code-block').innerText;
+      const hiddenArea = document.getElementById('hidden-code-textarea');
+      hiddenArea.value = codeText;
+      hiddenArea.select();
+      
+      try {
+        document.execCommand('copy');
+        showToast('Código C++ copiado com sucesso!', 'success');
+      } catch (err) {
+        showToast('Falha ao copiar código automaticamente.', 'error');
+      }
+    }
+
+    // Tab Switcher
+    function switchTab(tab) {
+      const tabs = ['code', 'guide', 'pins'];
+      tabs.forEach(t => {
+        const content = document.getElementById(`tab-${t}`);
+        const btn = document.getElementById(`tab-${t}-btn`);
+        
+        if (t === tab) {
+          content.classList.remove('hidden');
+          btn.className = 'flex-1 py-2 text-xs font-bold rounded-xl transition bg-sky-500/10 text-sky-400 border border-sky-500/30 flex items-center justify-center gap-1.5';
+        } else {
+          content.classList.add('hidden');
+          btn.className = 'flex-1 py-2 text-xs font-bold rounded-xl transition text-slate-400 hover:text-slate-200 flex items-center justify-center gap-1.5';
+        }
+      });
+    }
+
+    // Toast Notification System
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      const toast = document.createElement('div');
+
+      let bgColors = 'bg-slate-800 border-slate-700 text-white';
+      let icon = 'fa-circle-info text-sky-400';
+
+      if (type === 'success') {
+        bgColors = 'bg-emerald-950 border-emerald-800 text-emerald-100';
+        icon = 'fa-circle-check text-emerald-400';
+      } else if (type === 'error') {
+        bgColors = 'bg-red-950 border-red-800 text-red-100';
+        icon = 'fa-circle-xmark text-red-400';
+      } else if (type === 'warning') {
+        bgColors = 'bg-amber-950 border-amber-800 text-amber-100';
+        icon = 'fa-triangle-exclamation text-amber-400';
+      }
+
+      toast.className = `pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-xl border shadow-2xl transition-all duration-300 transform translate-y-2 opacity-0 max-w-sm text-xs font-medium ${bgColors}`;
+      toast.innerHTML = `<i class="fa-solid ${icon} text-base shrink-0"></i> <span>${escapeHtml(message)}</span>`;
+
+      container.appendChild(toast);
+
+      // Trigger animation
+      setTimeout(() => {
+        toast.classList.remove('translate-y-2', 'opacity-0');
+      }, 10);
+
+      // Remove after 4 seconds
+      setTimeout(() => {
+        toast.classList.add('opacity-0', 'translate-y-[-10px]');
+        setTimeout(() => toast.remove(), 300);
+      }, 4000);
+    }
+
+    // Utility: Escape HTML
+    function escapeHtml(text) {
+      const div = document.createElement('div');
+      div.innerText = text;
+      return div.innerHTML;
+    }
+  </script>
+</body>
+</html>
